@@ -29,6 +29,24 @@ build/
 
 # Environment variables
 .env
+.env.*
+!.env.example
+
+# Local session history
+.Rhistory
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Linting and type checking
+.ruff_cache/
+.mypy_cache/
+
+# Logs
+*.log
 
 # Output files
 outputs/
