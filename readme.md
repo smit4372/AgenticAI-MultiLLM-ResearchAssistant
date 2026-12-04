@@ -158,7 +158,31 @@ AutoResearch/
 ├── .env.example
 ├── .gitignore
 ├── WrittenAnalysys.pdf
-└── readme.md
+├── readme.md
+├── app/
+│   ├── __init__.py
+│   ├── main.py
+│   ├── schemas.py
+│   ├── db/
+│   │   ├── models.py
+│   │   └── session.py
+│   ├── routers/
+│   │   └── jobs.py
+│   └── services/
+│       ├── jobs.py
+│       └── research.py
+├── alembic/
+│   ├── versions/
+│   └── env.py
+├── alembic.ini
+├── compose.yaml
+└── tests/
+    ├── unit/
+    ├── integration/
+    │   ├── test_api.py
+    │   ├── test_orchestrator.py
+    │   └── test_postgres.py
+    └── conftest.py
 ```
 
 Generated reports and execution traces are stored in `outputs/`.
@@ -299,55 +323,127 @@ Cross-platform reproducibility remains unverified.
 
 ---
 
+## Backend API
+
+AutoResearch provides a FastAPI REST API backed by PostgreSQL,
+with SQLAlchemy ORM and Alembic database migrations.
+
+### Start the Backend
+
+1. Install application dependencies:
+
+   ```bash
+   python -m pip install -r requirements.txt
+   ```
+
+2. Copy `.env.example` to `.env` and configure the OpenAI API
+   key, PostgreSQL credentials, and database URL.
+
+3. Start PostgreSQL:
+
+   ```bash
+   docker compose up -d
+   ```
+
+4. Apply database migrations:
+
+   ```bash
+   python -m alembic upgrade head
+   ```
+
+5. Start the API:
+
+   ```bash
+   python -m uvicorn app.main:app --reload
+   ```
+
+Interactive API documentation is available at
+http://127.0.0.1:8000/docs.
+
+### REST Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/health` | Application liveness |
+| POST | `/api/v1/jobs` | Create a research job |
+| GET | `/api/v1/jobs` | List research jobs |
+| GET | `/api/v1/jobs/{id}` | Retrieve job status |
+| POST | `/api/v1/jobs/{id}/execute` | Execute research |
+| GET | `/api/v1/jobs/{id}/report` | Retrieve completed report |
+
+### Job Lifecycle
+
+Pending → Running → Completed / Failed
+
+Jobs and generated reports are persisted in PostgreSQL.
+Conditional database updates prevent multiple execution requests
+from successfully claiming the same pending job.
+
+Each job uses an isolated output directory identified by its UUID
+to prevent collisions between reports and execution traces.
+
+### Current Limitations
+
+- Research execution is synchronous.
+- Interrupted executions may leave jobs in the running state.
+- Durable background processing and automated retries are not
+  implemented yet.
+- Authentication and user-level authorization are not implemented.
+- The application is intended for local development, not public access.
+- Research sources and report quality remain areas for improvement.
+
+---
 ## Testing and Code Quality
 
-### Install Development Dependencies
+Install development dependencies:
 
 ```bash
 python -m pip install -r requirements-dev.txt
 ```
 
-### Run Automated Tests
+Run offline automated tests:
 
 ```bash
-python -m pytest tests/ -q \
+python -m pytest tests/ -q -m "not postgres"
+```
+
+To run PostgreSQL integration tests, create a dedicated
+`autoresearch_test` database, configure `TEST_DATABASE_URL`,
+and apply Alembic migrations to that database.
+
+Run the complete test suite:
+
+```bash
+RUN_POSTGRES_TESTS=1 python -m pytest tests/ -q \
     --cov=agents \
     --cov=core \
+    --cov=app \
     --cov-report=term-missing \
     --cov-fail-under=80
 ```
 
-### Code Quality
-
-```bash
-ruff check agents core main.py tests
-ruff format --check agents core main.py tests
-```
-
-### Testing Architecture
-
-- Unit tests for all five research agents.
-- Unit tests for JSON parsing, schema validation, and LLM client behavior.
-- Mocked HTTP responses, network failures, and timeout scenarios.
-- Orchestration tests with isolated temporary output directories.
-- Automatic blocking of ordinary Python network connections during tests.
-- No OpenAI API key required for automated testing.
-
-### Verified Local Testing Results
+### Verified Local Results
 
 | Metric | Result |
 |---|---:|
-| Automated test cases | 88 |
-| Passing tests | 88 |
-| Failed tests | 0 |
-| Statement and branch coverage | 99.80% |
-| Minimum enforced coverage | 80% |
-| Observed test runtime | 0.27 seconds |
-| Deprecation warnings | 0 |
+| Automated tests | 122 |
+| Passing tests | 122 |
+| Combined statement and branch coverage | 97.62% |
+| Minimum coverage threshold | 80% |
+| Observed test runtime | 0.84 seconds |
+| Ruff violations in checked modules | 0 |
 
-Coverage applies to the agents and core packages.
-Results were measured locally on macOS ARM64 using Python 3.14.7,
-at commit 3747cc8.
+Results measured on macOS ARM64 using Python 3.14.7.
+
+The test suite includes mocked agent execution, HTTP retrieval
+failure handling, API validation, database persistence,
+job lifecycle transitions, PostgreSQL constraints, competing
+execution requests, and job-specific output isolation.
+
+GitHub Actions provisions PostgreSQL, applies database migrations,
+runs lint and formatting checks, and enforces the coverage threshold.
+
+Automated tests require no paid LLM API requests.
 
 ### Continuous Integration
 

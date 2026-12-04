@@ -56,7 +56,12 @@ class Orchestrator:
     # Run trace saved to outputs/run_trace_<slug>.json
     """
 
-    def __init__(self, model: str = "gpt-4o-mini", writer_model: str = "gpt-4o-mini"):
+    def __init__(
+        self,
+        model: str = "gpt-4o-mini",
+        writer_model: str = "gpt-4o-mini",
+        output_dir: Path | str = OUTPUTS_DIR,
+    ):
         """
         Parameters
         ----------
@@ -72,7 +77,8 @@ class Orchestrator:
         # Run trace accumulates every agent's input and output for submission
         self.trace: list[dict] = []
 
-        OUTPUTS_DIR.mkdir(exist_ok=True)
+        self.output_dir = Path(output_dir)
+        self.output_dir.mkdir(parents=True, exist_ok=True)
         logger.info("Orchestrator ready (model=%s, writer_model=%s)", model, writer_model)
 
     # ══════════════════════════════════════════════════════════════════════════
@@ -291,13 +297,13 @@ class Orchestrator:
 
     def _save_report(self, slug: str, report_md: str) -> Path:
         """Save the Markdown report to outputs/<slug>.md"""
-        path = OUTPUTS_DIR / f"{slug}.md"
+        path = self.output_dir / f"{slug}.md"
         path.write_text(report_md, encoding="utf-8")
         return path
 
     def _save_trace(self, slug: str, question: str) -> Path:
         """Save the full run trace to outputs/run_trace_<slug>.json"""
-        path = OUTPUTS_DIR / f"run_trace_{slug}.json"
+        path = self.output_dir / f"run_trace_{slug}.json"
         trace_data = {
             "question": question,
             "run_date": datetime.now(UTC).isoformat(),
