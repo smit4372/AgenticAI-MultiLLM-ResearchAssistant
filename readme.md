@@ -1,24 +1,64 @@
 # AutoResearch
+A modular, multi-agent research pipeline that decomposes research questions, retrieves information from external sources, evaluates findings, and generates source-attributed Markdown reports.
 
-A multi-agent pipeline that autonomously decomposes a research question,
-retrieves information from free web sources, critically evaluates findings,
-and produces a structured Markdown research report.
+# Project Status
+AutoResearch 1.0 is a functional Python command-line application. AutoResearch 2.0 is under active development, with the goal of transforming the existing research engine into a tested, reliable, and deployable research application.
+
+Current development focuses on engineering foundations, reproducibility, automated testing, and reliability.
 
 ---
 
 ## Setup
 
-**Requirements:** Python 3.11+
+### Prerequisites
+
+- Python 3.14.7 (verified development environment)
+- Git
+- An OpenAI API key with available API credits
+
+The current pinned dependencies have been verified on macOS ARM64.
+Other Python versions and operating systems have not yet been validated.
+
+### Installation
 
 ```bash
-# 1. Clone / download the project
-cd autoresearch/
+git clone https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant.git
+cd AgenticAI-MultiLLM-ResearchAssistant
 
-# 2. Install dependencies
-pip install -r requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+
+python -m pip install -r requirements.txt
+python -m pip check
 ```
 
----
+### Environment Configuration
+
+Create a local environment configuration file:
+
+```bash
+cp -n .env.example .env
+chmod 600 .env
+```
+
+Open `.env` and configure your OpenAI API key:
+
+```dotenv
+OPENAI_API_KEY=your_api_key_here
+```
+
+Never commit API credentials. The `.env` file is excluded from Git.
+
+### Verify Installation
+
+```bash
+python main.py --help
+```
+
+The CLI help command does not require a live API request.
+
+Running a research question requires internet access and may incur
+OpenAI API charges.
 
 ## Usage
 
@@ -31,6 +71,9 @@ python main.py "How does CRISPR work?" --verbose
 
 # Run all 3 sample questions from the assignment
 python main.py --run-samples
+
+# Select a model for the Writer agent
+python main.py "How does CRISPR work?" --writer-model gpt-4o-mini
 ```
 
 Output files are saved to the `outputs/` directory:
@@ -81,50 +124,76 @@ User question (str)
 
 ### Agent Communication Protocol
 
-All inter-agent messages are serialisable JSON, defined as `TypedDict`
-classes in `core/schemas.py`. The Orchestrator calls `validate()` on
-every message before passing it to the next agent.
+Structured inter-agent messages are represented using Python TypedDict
+definitions in `core/schemas.py`.
 
-The Writer is the only exception — its output is a plain Markdown string.
+The existing implementation uses a custom `validate()` function to check
+required fields, alongside agent-specific validation logic.
+
+TypedDict annotations do not provide automatic runtime type validation.
+More comprehensive validation is planned for future development.
+
+The Writer produces a plain Markdown string rather than a JSON object.
 
 ---
 
 ## Project Structure
 
-```
-autoresearch/
+```text
+AutoResearch/
 ├── agents/
-│   ├── planner.py       # Agent-01: decomposes question
-│   ├── retriever.py     # Agent-02: fetches Wikipedia + DuckDuckGo
-│   ├── summarizer.py    # Agent-03: extracts facts from snippets
-│   ├── critic.py        # Agent-04: reviews facts, decides re-loop
-│   └── writer.py        # Agent-05: writes final report
+│   ├── __init__.py
+│   ├── planner.py
+│   ├── retriever.py
+│   ├── summarizer.py
+│   ├── critic.py
+│   └── writer.py
 ├── core/
-│   ├── llm.py           # OpenAI wrapper + safe_parse()
-│   ├── schemas.py       # TypedDicts + validate()
-│   └── orchestrator.py  # Main pipeline loop
-├── outputs/             # Reports + run traces saved here
-├── main.py              # CLI entry point
+│   ├── __init__.py
+│   ├── llm.py
+│   ├── schemas.py
+│   └── orchestrator.py
+├── main.py
+├── test_critic.py
+├── test_llm.py
+├── test_orchestrator.py
+├── test_planner.py
+├── test_retriever.py
+├── test_schemas.py
+├── test_summarizer.py
+├── test_writer.py
 ├── requirements.txt
-├── .env
-└── README.md
+├── .env.example
+├── .gitignore
+├── WrittenAnalysys.pdf
+└── readme.md
 ```
 
----
+Generated reports and execution traces are stored in `outputs/`.
+Local credentials, virtual environments, and generated outputs are
+excluded from Git.
+
 
 ## Agent Design Decisions
 
 ### Why TypedDict instead of dataclasses or Pydantic?
-TypedDicts are lightweight, require no imports at runtime, and produce
-plain dicts that serialise directly to JSON — which is exactly what agents
-pass to each other. Pydantic would add validation power but also
-significant complexity and an extra dependency.
+
+TypedDict provides lightweight type annotations for dictionary-based
+message contracts. These dictionaries can be serialized directly to JSON.
+
+The current implementation supplements these annotations with custom
+runtime validation. Pydantic may provide stronger validation as the
+application evolves toward a REST API.
 
 ### Why is the Retriever the only agent with no LLM call?
-Retrieval is deterministic — given a keyword, Wikipedia returns the same
-article every time. Adding an LLM to "decide what to search for" would
-introduce non-determinism and cost without improving accuracy. The Planner
-already produces targeted keywords.
+
+The Retriever executes keyword-based searches using external retrieval
+services. The Planner is responsible for generating search keywords.
+
+Avoiding additional LLM calls during retrieval reduces model usage and
+keeps retrieval logic separate from research planning.
+
+External search results are not guaranteed to remain consistent over time.
 
 ### Why does the Critic not enforce the 2-loop limit itself?
 Separation of concerns. The Critic answers: *"is more research needed?"*
@@ -137,10 +206,16 @@ source says, not what it "thinks" the source means. Low temperature
 minimises the chance of the LLM paraphrasing facts into inaccuracies.
 
 ### safe_parse() retry strategy
-If the LLM returns malformed JSON, `safe_parse()` retries once with
-`temperature=0.0` and an explicit reminder to return only JSON. This
-handles the most common failure mode (markdown fences, preamble text)
-without infinite loops.
+
+The JSON parser attempts to remove Markdown code fences before parsing
+the model response.
+
+When parsing fails, a supplied retry function can request a fresh
+response once. The chat_json() wrapper uses a lower temperature and an
+explicit JSON-only instruction for this retry.
+
+The current implementation does not guarantee recovery from every
+malformed response or enforce the complete expected JSON structure.
 
 ---
 
@@ -167,40 +242,113 @@ without infinite loops.
 6. **Max 2 retrieval loops** — Cost control limits depth. Complex topics
    may need more iterations than the hard cap allows.
 
+7. **Citation correctness** — Generated citations are not independently
+   verified for relevance, factual support, or valid Markdown formatting.
+
+8. **Runtime validation** — Existing validation does not comprehensively
+   enforce nested data types and structured response constraints.
+
+9. **Execution model** — Research runs synchronously through a CLI.
+   There is no REST API, background job queue, authentication, or database
+   persistence.
+
+10. **Testing infrastructure** — Existing tests are standalone scripts.
+    Some combine offline scenarios with live API calls, and some failure
+    conditions do not produce a failing process exit code.
+
+11. **Observability** — Execution traces are available, but systematic
+    token consumption, API cost, and per-agent latency measurements are
+    not yet implemented.
+
 ---
 
-## Estimated Cost Per Run
+## Engineering Baseline
 
-Using `gpt-4o-mini` for all agents (default):
+### Development Environment
 
-| Agent | Avg calls | Tokens/call | Subtotal |
-|---|---|---|---|
-| Planner | 1 | ~500 | ~500 |
-| Summarizer | 4–6 | ~1500 | ~7500 |
-| Critic | 1–2 | ~1000 | ~1500 |
-| Writer | 1 | ~3000 | ~3000 |
-| **Total** | | | **~12500 tokens** |
+| Component | Verified configuration |
+|---|---|
+| Platform | macOS ARM64 |
+| Python | 3.14.7 |
+| OpenAI SDK | 3.60.0 |
+| Dependency management | 19 pinned packages |
+| Default LLM | gpt-4o-mini |
+| Baseline commit | 6d99778 |
 
-At `gpt-4o-mini` pricing (~$0.15 / 1M input tokens, ~$0.60 / 1M output),
-a typical run costs approximately **$0.01–$0.02**.
+### Initial Execution Results
+
+Research question:
+
+> Explain the architecture and key innovations of the Transformer model.
+
+| Metric | Observed result |
+|---|---|
+| Execution date | November 27, 2026 |
+| End-to-end elapsed time | 79.15 seconds |
+| User CPU time | 1.27 seconds |
+| System CPU time | 0.20 seconds |
+| Generated Markdown report | 4,047 bytes |
+| Generated JSON trace | 69,798 bytes |
+| Execution status | Successful |
+
+These measurements represent one live execution, not a statistical
+performance benchmark.
+
+Initial report inspection identified limitations in citation formatting,
+source relevance, technical depth, and factual precision.
+
+Actual token consumption, API cost, research quality scores, and
+concurrent workload performance have not yet been measured.
+
+### Reproducibility
+
+The pinned dependencies were installed in a separate Python virtual
+environment on the same development machine. Dependency checks, CLI
+startup, and representative offline tests completed successfully,
+as reported during local verification.
+
+Cross-platform reproducibility remains unverified.
 
 ---
 
+## Testing
 
-Each agent has its own test file. All offline tests run without an API key:
+The existing application contains eight legacy test scripts covering
+data contracts, JSON parsing, individual agents, and orchestration.
+
+### Offline Smoke Tests
+
+The following scripts have been inspected and can be executed without
+intentionally calling external APIs:
 
 ```bash
-python test_llm.py
 python test_schemas.py
-python test_planner.py
-python test_retriever.py
-python test_summarizer.py
-python test_critic.py
-python test_writer.py
 python test_orchestrator.py
 ```
 
-To run all tests at once:
-```bash
-for f in test_*.py; do echo "--- $f ---" && python $f; done
-```
+### Test Baseline
+
+| Component | Offline scenarios |
+|---|---:|
+| LLM wrapper | 4 |
+| Schemas | 5 |
+| Planner | 3 |
+| Retriever | 2 |
+| Summarizer | 4 |
+| Critic | 5 |
+| Writer | 3 |
+| Orchestrator | 5 |
+| Total | 31 |
+
+All 31 existing offline scenarios were executed during the initial
+engineering audit, with no reported failures.
+
+The remaining six test scripts contain both offline and live scenarios.
+Running them directly may generate external HTTP requests or incur
+OpenAI API charges.
+
+These are legacy script-based scenarios, not standardized pytest test
+results or code coverage measurements.
+
+Migration to pytest, separation of live integration tests, improved
+assertions, and continuous integration are planned for Milestone 2.
