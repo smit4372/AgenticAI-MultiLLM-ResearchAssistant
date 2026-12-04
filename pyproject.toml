@@ -4,10 +4,11 @@ pythonpath = ["."]
 addopts = "-ra --strict-markers"
 markers = [
     "integration: tests involving integration between components",
+    "postgres: tests requiring a dedicated PostgreSQL test database",
 ]
 
 [tool.coverage.run]
-source = ["agents", "core"]
+source = ["agents", "core", "app"]
 branch = true
 
 [tool.coverage.report]

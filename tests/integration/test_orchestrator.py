@@ -195,3 +195,27 @@ class TestOrchestrator:
         assert " " not in slug
         assert "?" not in slug
         assert "/" not in slug
+
+
+@pytest.mark.integration
+def test_job_specific_output_directories(mock_agents, tmp_path):
+    question = "Identical research question?"
+
+    first_dir = tmp_path / "job-one"
+    second_dir = tmp_path / "job-two"
+
+    first = Orchestrator(output_dir=first_dir)
+    second = Orchestrator(output_dir=second_dir)
+
+    first_report = Path(first.run(question))
+    second_report = Path(second.run(question))
+
+    assert first_report.is_file()
+    assert second_report.is_file()
+
+    assert first_report.parent == first_dir
+    assert second_report.parent == second_dir
+    assert first_report != second_report
+
+    assert len(list(first_dir.glob("run_trace_*.json"))) == 1
+    assert len(list(second_dir.glob("run_trace_*.json"))) == 1
