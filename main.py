@@ -17,9 +17,12 @@ Usage examples:
 import argparse
 import logging
 import sys
+
 from core.orchestrator import Orchestrator
 
-#Sample questions from the assignment spec
+logger = logging.getLogger(__name__)
+
+# Sample questions from the assignment spec
 SAMPLE_QUESTIONS = [
     "What are the primary mechanisms by which large language models hallucinate, and what mitigation strategies have been proposed?",
     "What are the environmental and social impacts of lithium mining for electric vehicle batteries?",
@@ -34,7 +37,7 @@ def setup_logging(verbose: bool) -> None:
     verbose=True  → DEBUG level, shows every agent's internal steps
     verbose=False → INFO level, shows high-level pipeline progress only
     """
-    level  = logging.DEBUG if verbose else logging.INFO
+    level = logging.DEBUG if verbose else logging.INFO
     format = "%(asctime)s | %(levelname)-8s | %(name)s | %(message)s"
     logging.basicConfig(level=level, format=format, stream=sys.stdout)
 
@@ -46,21 +49,23 @@ def setup_logging(verbose: bool) -> None:
 
 def run_question(question: str, writer_model: str) -> None:
     """Run the pipeline for a single question and print the result path."""
-    print(f"\n{'='*60}")
+    print(f"\n{'=' * 60}")
     print(f"Question: {question}")
-    print(f"{'='*60}\n")
+    print(f"{'=' * 60}\n")
 
     try:
-        orch        = Orchestrator(writer_model=writer_model)
+        orch = Orchestrator(writer_model=writer_model)
         report_path = orch.run(question)
 
-        print(f"\n Done!")
+        print("\n Done!")
         print(f"   Report : {report_path}")
-        print(f"   Trace  : {report_path.replace('.md', '').replace('outputs/', 'outputs/run_trace_')}.json")
+        print(
+            f"   Trace  : {report_path.replace('.md', '').replace('outputs/', 'outputs/run_trace_')}.json"
+        )
 
     except Exception as e:
         print(f"\nPipeline failed: {e}")
-        logging.exception("Pipeline error")
+        logger.exception("Pipeline error")
         sys.exit(1)
 
 
@@ -78,7 +83,7 @@ Examples:
 
     parser.add_argument(
         "question",
-        nargs="?",             
+        nargs="?",
         help="Research question to investigate.",
     )
     parser.add_argument(
@@ -87,7 +92,8 @@ Examples:
         help="Model for the Writer agent (default: gpt-4o-mini). Use gpt-4o for richer prose.",
     )
     parser.add_argument(
-        "--verbose", "-v",
+        "--verbose",
+        "-v",
         action="store_true",
         help="Show detailed logs from every agent.",
     )
@@ -119,5 +125,3 @@ Examples:
 
 if __name__ == "__main__":
     main()
-
-    

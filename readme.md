@@ -154,14 +154,6 @@ AutoResearch/
 │   ├── schemas.py
 │   └── orchestrator.py
 ├── main.py
-├── test_critic.py
-├── test_llm.py
-├── test_orchestrator.py
-├── test_planner.py
-├── test_retriever.py
-├── test_schemas.py
-├── test_summarizer.py
-├── test_writer.py
 ├── requirements.txt
 ├── .env.example
 ├── .gitignore
@@ -252,11 +244,7 @@ malformed response or enforce the complete expected JSON structure.
    There is no REST API, background job queue, authentication, or database
    persistence.
 
-10. **Testing infrastructure** — Existing tests are standalone scripts.
-    Some combine offline scenarios with live API calls, and some failure
-    conditions do not produce a failing process exit code.
-
-11. **Observability** — Execution traces are available, but systematic
+10. **Observability** — Execution traces are available, but systematic
     token consumption, API cost, and per-agent latency measurements are
     not yet implemented.
 
@@ -311,44 +299,59 @@ Cross-platform reproducibility remains unverified.
 
 ---
 
-## Testing
+## Testing and Code Quality
 
-The existing application contains eight legacy test scripts covering
-data contracts, JSON parsing, individual agents, and orchestration.
-
-### Offline Smoke Tests
-
-The following scripts have been inspected and can be executed without
-intentionally calling external APIs:
+### Install Development Dependencies
 
 ```bash
-python test_schemas.py
-python test_orchestrator.py
+python -m pip install -r requirements-dev.txt
 ```
 
-### Test Baseline
+### Run Automated Tests
 
-| Component | Offline scenarios |
+```bash
+python -m pytest tests/ -q \
+    --cov=agents \
+    --cov=core \
+    --cov-report=term-missing \
+    --cov-fail-under=80
+```
+
+### Code Quality
+
+```bash
+ruff check agents core main.py tests
+ruff format --check agents core main.py tests
+```
+
+### Testing Architecture
+
+- Unit tests for all five research agents.
+- Unit tests for JSON parsing, schema validation, and LLM client behavior.
+- Mocked HTTP responses, network failures, and timeout scenarios.
+- Orchestration tests with isolated temporary output directories.
+- Automatic blocking of ordinary Python network connections during tests.
+- No OpenAI API key required for automated testing.
+
+### Verified Local Testing Results
+
+| Metric | Result |
 |---|---:|
-| LLM wrapper | 4 |
-| Schemas | 5 |
-| Planner | 3 |
-| Retriever | 2 |
-| Summarizer | 4 |
-| Critic | 5 |
-| Writer | 3 |
-| Orchestrator | 5 |
-| Total | 31 |
+| Automated test cases | 88 |
+| Passing tests | 88 |
+| Failed tests | 0 |
+| Statement and branch coverage | 99.80% |
+| Minimum enforced coverage | 80% |
+| Observed test runtime | 0.27 seconds |
+| Deprecation warnings | 0 |
 
-All 31 existing offline scenarios were executed during the initial
-engineering audit, with no reported failures.
+Coverage applies to the agents and core packages.
+Results were measured locally on macOS ARM64 using Python 3.14.7,
+at commit 3747cc8.
 
-The remaining six test scripts contain both offline and live scenarios.
-Running them directly may generate external HTTP requests or incur
-OpenAI API charges.
+### Continuous Integration
 
-These are legacy script-based scenarios, not standardized pytest test
-results or code coverage measurements.
+GitHub Actions runs linting, formatting checks, automated tests,
+and coverage enforcement on pushes and pull requests targeting main.
 
-Migration to pytest, separation of live integration tests, improved
-assertions, and continuous integration are planned for Milestone 2.
+The workflow uses a Linux runner and does not require API credentials.

@@ -104,7 +104,7 @@ class CriticAgent:
             If the LLM response fails schema validation after one retry.
         """
         sub_questions = input_data["sub_questions"]
-        all_facts     = input_data["all_facts"]
+        all_facts = input_data["all_facts"]
 
         logger.info(
             "Critic reviewing %d fact(s) across %d sub-question(s)",
@@ -118,10 +118,10 @@ class CriticAgent:
         if not all_facts:
             logger.warning("Critic received zero facts — requesting full requery")
             return CriticOutput(
-                gaps              = [f"No facts retrieved for: {q}" for q in sub_questions],
-                contradictions    = [],
-                requery_needed    = True,
-                requery_questions = sub_questions,   # requery all original questions
+                gaps=[f"No facts retrieved for: {q}" for q in sub_questions],
+                contradictions=[],
+                requery_needed=True,
+                requery_questions=sub_questions,  # requery all original questions
             )
 
         # Build the user message
@@ -166,7 +166,7 @@ class CriticAgent:
             result["requery_needed"],
         )
 
-        return result   # type: ignore[return-value]
+        return result  # type: ignore[return-value]
 
     # Private helpers
 
@@ -187,7 +187,6 @@ class CriticAgent:
         for fact in all_facts:
             # Find which sub-question this fact belongs to by checking
             # if we have a direct match, or use "Other" as a catch-all
-            matched = False
             for q in sub_questions:
                 if q not in facts_by_question:
                     facts_by_question[q] = []
@@ -196,9 +195,7 @@ class CriticAgent:
             facts_by_question.setdefault("__all__", []).append(fact)
 
         # Format sub-questions
-        sq_block = "\n".join(
-            f"  {i+1}. {q}" for i, q in enumerate(sub_questions)
-        )
+        sq_block = "\n".join(f"  {i + 1}. {q}" for i, q in enumerate(sub_questions))
 
         # Format all facts with confidence indicator
         facts_block_lines = []
@@ -212,9 +209,9 @@ class CriticAgent:
         facts_block = "\n".join(facts_block_lines)
 
         # Summary stats — helps the LLM quickly assess coverage
-        high_count   = sum(1 for f in all_facts if f["confidence"] == "high")
+        high_count = sum(1 for f in all_facts if f["confidence"] == "high")
         medium_count = sum(1 for f in all_facts if f["confidence"] == "medium")
-        low_count    = sum(1 for f in all_facts if f["confidence"] == "low")
+        low_count = sum(1 for f in all_facts if f["confidence"] == "low")
 
         return f"""
 Research sub-questions ({len(sub_questions)} total):
@@ -227,4 +224,3 @@ Review the facts above against the sub-questions.
 Identify gaps, contradictions, and decide if more research is needed.
 Respond with ONLY the JSON object.
 """.strip()
-

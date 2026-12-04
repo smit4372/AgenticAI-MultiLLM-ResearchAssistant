@@ -15,6 +15,7 @@ Output               : str  (Markdown report, saved to disk by Orchestrator)
 """
 
 import logging
+
 from core.llm import chat
 from core.schemas import WriterInput
 
@@ -107,10 +108,10 @@ class WriterAgent:
         RuntimeError
             If the LLM call fails.
         """
-        question      = input_data["question"]
-        scope         = input_data["scope"]
+        question = input_data["question"]
+        scope = input_data["scope"]
         sub_questions = input_data["sub_questions"]
-        all_facts     = input_data["all_facts"]
+        all_facts = input_data["all_facts"]
 
         logger.info("Writer generating report for: '%s'", question)
         logger.info(
@@ -119,12 +120,10 @@ class WriterAgent:
             len(sub_questions),
         )
 
-        #Build the user message
-        user_message = self._build_user_message(
-            question, scope, sub_questions, all_facts
-        )
+        # Build the user message
+        user_message = self._build_user_message(question, scope, sub_questions, all_facts)
 
-        #Call the LLM
+        # Call the LLM
         # Note: we use chat() not chat_json() — the output is Markdown, not JSON.
         # We also use a higher token limit since reports can be long.
         logger.info("Calling LLM to write report...")
@@ -132,11 +131,11 @@ class WriterAgent:
             system_prompt=SYSTEM_PROMPT,
             user_message=user_message,
             model=self.model,
-            temperature=0.3,    # Slightly more fluent prose than pure extraction
+            temperature=0.3,  # Slightly more fluent prose than pure extraction
             max_tokens=3000,
         )
 
-        #Basic sanity check
+        # Basic sanity check
         # Make sure we got something resembling a report
         if len(report.strip()) < 100:
             raise ValueError(
@@ -147,14 +146,14 @@ class WriterAgent:
         logger.info("Writer produced report (%d chars)", len(report))
         return report
 
-    #Private helpers
+    # Private helpers
 
     def _build_user_message(
         self,
-        question:      str,
-        scope:         str,
+        question: str,
+        scope: str,
         sub_questions: list[str],
-        all_facts:     list,
+        all_facts: list,
     ) -> str:
         """
         Format all inputs into a structured prompt for the Writer.
@@ -163,9 +162,7 @@ class WriterAgent:
         or listed under "General Facts" if they can't be matched.
         """
         # Format sub-questions
-        sq_block = "\n".join(
-            f"  {i+1}. {q}" for i, q in enumerate(sub_questions)
-        )
+        sq_block = "\n".join(f"  {i + 1}. {q}" for i, q in enumerate(sub_questions))
 
         # Format all facts with confidence tags
         facts_lines = []

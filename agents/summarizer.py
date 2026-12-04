@@ -16,21 +16,20 @@ Output (SummarizerOutput) : { sub_question: str, facts: list[Fact] }
 """
 
 import logging
-import json
 
 from core.llm import chat_json
 from core.schemas import (
+    Fact,
+    Snippet,
     SummarizerInput,
     SummarizerOutput,
-    Snippet,
-    Fact,
     validate,
 )
 
-logger=logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # System prompt
-SYSTEM_PROMPT="""
+SYSTEM_PROMPT = """
 You are a careful research analyst. You will be given a research sub-question
 and several raw text snippets retrieved from Wikipedia and the web.
 
@@ -108,23 +107,23 @@ class SummarizerAgent:
             If the LLM response fails schema validation after one retry.
         """
         sub_question = input_data["sub_question"]
-        snippets     = input_data["snippets"]
+        snippets = input_data["snippets"]
 
         logger.info("Summarizer working on: '%s'", sub_question)
         logger.info("Snippets to process: %d", len(snippets))
 
-        #Handle empty snippets gracefully
-        #If the Retriever found nothing, return an honest "no data" fact
-        #rather than asking the LLM to summarise nothing.
+        # Handle empty snippets gracefully
+        # If the Retriever found nothing, return an honest "no data" fact
+        # rather than asking the LLM to summarise nothing.
         if not snippets:
             logger.warning("No snippets provided for: '%s'", sub_question)
             return SummarizerOutput(
                 sub_question=sub_question,
                 facts=[
                     Fact(
-                        claim      = f"No information could be retrieved for: {sub_question}",
-                        source_url = "N/A",
-                        confidence = "low",
+                        claim=f"No information could be retrieved for: {sub_question}",
+                        source_url="N/A",
+                        confidence="low",
                     )
                 ],
             )
@@ -138,7 +137,7 @@ class SummarizerAgent:
             system_prompt=SYSTEM_PROMPT,
             user_message=user_message,
             model=self.model,
-            temperature=0.1,    # Very low — we want faithful extraction, not creativity
+            temperature=0.1,  # Very low — we want faithful extraction, not creativity
             max_tokens=1500,
         )
 
@@ -148,8 +147,8 @@ class SummarizerAgent:
         # Validate each individual fact has required keys
         self._validate_facts(result["facts"])
 
-        #Ensure sub_question is echoed correctly
-        #LLMs sometimes paraphrase the sub_question. We enforce the original.
+        # Ensure sub_question is echoed correctly
+        # LLMs sometimes paraphrase the sub_question. We enforce the original.
         result["sub_question"] = sub_question
 
         logger.info(
@@ -158,9 +157,9 @@ class SummarizerAgent:
             sub_question,
         )
 
-        return result   # type: ignore[return-value]
+        return result  # type: ignore[return-value]
 
-    #Private helpers
+    # Private helpers
 
     def _build_user_message(self, sub_question: str, snippets: list[Snippet]) -> str:
         """
@@ -205,21 +204,20 @@ Respond with ONLY the JSON object.
         ValueError
             If any fact is malformed.
         """
-        required_keys      = {"claim", "source_url", "confidence"}
+        required_keys = {"claim", "source_url", "confidence"}
         allowed_confidence = {"high", "medium", "low"}
 
         for i, fact in enumerate(facts):
             missing = required_keys - set(fact.keys())
             if missing:
                 raise ValueError(
-                    f"Fact {i} is missing required keys: {missing}\n"
-                    f"Fact content: {fact}"
+                    f"Fact {i} is missing required keys: {missing}\nFact content: {fact}"
                 )
             if fact["confidence"] not in allowed_confidence:
                 logger.warning(
                     "Fact %d has unexpected confidence value '%s' — normalising to 'medium'",
-                    i, fact["confidence"],
+                    i,
+                    fact["confidence"],
                 )
                 # Normalise unexpected values rather than crashing
                 fact["confidence"] = "medium"
-
