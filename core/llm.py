@@ -9,29 +9,31 @@ Responsibilities:
   - Provide `safe_parse()` to robustly parse JSON responses with one retry
 """
 
-import os
 import json
 import logging
-from typing import Any, Callable, Optional
+import os
+from collections.abc import Callable
+from typing import Any
 
-from openai import OpenAI
 from dotenv import load_dotenv
+from openai import OpenAI
 
-#Logging setup
+# Logging setup
 # Each module gets its own logger so you can trace exactly which component
 # produced a log line.
 logger = logging.getLogger(__name__)
 
-#Load environment variables from .env file
-#python-dotenv reads the .env file in the project root and injects variables
-#into os.environ.  Safe to call multiple times — it won't overwrite values
-#that are already set in the real environment.
+# Load environment variables from .env file
+# python-dotenv reads the .env file in the project root and injects variables
+# into os.environ.  Safe to call multiple times — it won't overwrite values
+# that are already set in the real environment.
 load_dotenv()
 
-#Lazily initialise the OpenAI client
-#We don't create the client at import time so that unit tests that only
-#exercise safe_parse() can run without a real API key present.
-_client: Optional[OpenAI] = None
+# Lazily initialise the OpenAI client
+# We don't create the client at import time so that unit tests that only
+# exercise safe_parse() can run without a real API key present.
+_client: OpenAI | None = None
+
 
 def _get_client() -> OpenAI:
     """Return a cached OpenAI client, creating it on first use."""
@@ -40,17 +42,18 @@ def _get_client() -> OpenAI:
         api_key = os.environ.get("OPENAI_API_KEY")
         if not api_key:
             raise RuntimeError(
-                "OPENAI_API_KEY not found. "
-                "Create a .env file with OPENAI_API_KEY=your-key-here."
+                "OPENAI_API_KEY not found. Create a .env file with OPENAI_API_KEY=your-key-here."
             )
         _client = OpenAI(api_key=api_key)
     return _client
 
-#Default model
+
+# Default model
 DEFAULT_MODEL = "gpt-4o-mini"
 
 
-#Core chat function
+# Core chat function
+
 
 def chat(
     system_prompt: str,
@@ -97,7 +100,7 @@ def chat(
             max_tokens=max_tokens,
             messages=[
                 {"role": "system", "content": system_prompt},
-                {"role": "user",   "content": user_message},
+                {"role": "user", "content": user_message},
             ],
         )
 
@@ -111,11 +114,12 @@ def chat(
         raise RuntimeError(f"LLM call failed: {e}") from e
 
 
-#JSON safe-parser
+# JSON safe-parser
+
 
 def safe_parse(
     raw: str,
-    retry_fn: Optional[Callable[[], str]] = None,
+    retry_fn: Callable[[], str] | None = None,
 ) -> dict[str, Any]:
     """
     Attempt to parse a JSON string returned by an LLM.
@@ -154,12 +158,12 @@ def safe_parse(
         # Remove ```json ... ``` or ``` ... ``` wrappers
         if "```" in text:
             # Keep only the content between the first ``` and the last ```
-            text = text.split("```")[1]          # text after first ```
+            text = text.split("```")[1]  # text after first ```
             if text.lower().startswith("json"):  # remove optional language tag
                 text = text[4:]
         return json.loads(text.strip())
 
-    #First attempt
+    # First attempt
     try:
         return _clean_and_parse(raw)
     except (json.JSONDecodeError, IndexError) as first_error:
@@ -168,8 +172,7 @@ def safe_parse(
         # ── Retry (if a retry function was supplied) ───────────────────────────
         if retry_fn is None:
             raise ValueError(
-                f"JSON parsing failed and no retry_fn was provided.\n"
-                f"Raw response was:\n{raw}"
+                f"JSON parsing failed and no retry_fn was provided.\nRaw response was:\n{raw}"
             ) from first_error
 
         logger.info("Retrying LLM call to obtain valid JSON...")
@@ -188,7 +191,8 @@ def safe_parse(
             ) from second_error
 
 
-#Convenience wrapper used by agents
+# Convenience wrapper used by agents
+
 
 def chat_json(
     system_prompt: str,
@@ -208,14 +212,16 @@ def chat_json(
     dict
         Parsed JSON response.
     """
+
     # Define the retry function as a closure so it reuses the same parameters
     def retry_fn() -> str:
         logger.info("Retrying chat call for JSON repair...")
         return chat(
-            system_prompt=system_prompt + "\n\nIMPORTANT: Your previous response was not valid JSON. Respond with ONLY valid JSON, no other text.",
+            system_prompt=system_prompt
+            + "\n\nIMPORTANT: Your previous response was not valid JSON. Respond with ONLY valid JSON, no other text.",
             user_message=user_message,
             model=model,
-            temperature=0.0,   # Use 0 temp on retry for maximum determinism
+            temperature=0.0,  # Use 0 temp on retry for maximum determinism
             max_tokens=max_tokens,
         )
 

@@ -13,6 +13,7 @@ Output (PlannerOutput) : { sub_questions[], keywords[], scope }
 """
 
 import logging
+
 from core.llm import chat_json
 from core.schemas import PlannerInput, PlannerOutput, validate
 
@@ -110,8 +111,8 @@ Remember: respond with ONLY the JSON object. No other text.
             system_prompt=SYSTEM_PROMPT,
             user_message=user_message,
             model=self.model,
-            temperature=0.3,   # Slightly higher than default — planning benefits
-            max_tokens=1000,   # from a little more creative breadth
+            temperature=0.3,  # Slightly higher than default — planning benefits
+            max_tokens=1000,  # from a little more creative breadth
         )
 
         # Validate the schema before returning
@@ -133,4 +134,4 @@ Remember: respond with ONLY the JSON object. No other text.
             result["scope"],
         )
 
-        return result#type:ignore[return-value]
+        return result  # type:ignore[return-value]
