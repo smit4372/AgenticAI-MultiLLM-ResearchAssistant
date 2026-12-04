@@ -6,3 +6,5 @@ Pygments==2.21.0
 pytest==9.2.0
 pytest-cov==7.1.0
 ruff==0.17.6
+httpcore==1.0.9
+httpx==0.29.0
