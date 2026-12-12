@@ -2,16 +2,18 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from kombu.exceptions import OperationalError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.schemas import JobCreate, JobResponse, JobStatus, ReportResponse
+from app.security.rate_limit import limit_job_creation
 from app.services.jobs import JobService, get_job_service
-from app.services.research import (
-    JobNotFoundError,
-    JobStateError,
-    ResearchService,
+from app.services.recovery import (
+    QuotaExceededError,
+    RecoveryService,
 )
+from app.workers.tasks import execute_research_job
 
 router = APIRouter(
     prefix="/api/v1/jobs",
@@ -33,6 +35,8 @@ def create_job(
     payload: JobCreate,
     service: JobServiceDependency,
 ) -> JobResponse:
+    limit_job_creation(str(service.user_id))
+
     return service.create_job(payload)
 
 
@@ -95,34 +99,55 @@ def get_report(
 @router.post(
     "/{job_id}/execute",
     response_model=JobResponse,
+    status_code=status.HTTP_202_ACCEPTED,
 )
 def execute_job(
     job_id: UUID,
+    service: JobServiceDependency,
     db: Annotated[Session, Depends(get_db)],
 ) -> JobResponse:
-    service = ResearchService(db)
-
-    try:
-        service.execute(job_id)
-
-    except JobNotFoundError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail=str(exc),
-        ) from exc
-
-    except JobStateError as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=str(exc),
-        ) from exc
-
-    job = JobService(db).get_job(job_id)
+    job = service.get_job(job_id)
 
     if job is None:
         raise HTTPException(
             status_code=404,
             detail="Research job not found",
         )
+
+    if job.status != JobStatus.PENDING:
+        raise HTTPException(
+            status_code=409,
+            detail="Only pending jobs can be executed",
+        )
+
+    try:
+        accepted = RecoveryService(db).request_execution(
+            job_id,
+            service.user_id,
+        )
+
+    except QuotaExceededError as exc:
+        raise HTTPException(
+            status_code=429,
+            detail=str(exc),
+        ) from exc
+
+    if not accepted:
+        raise HTTPException(
+            status_code=409,
+            detail="Job cannot be submitted for execution",
+        )
+
+    try:
+        execute_research_job.apply_async(
+            args=[str(job_id)],
+            retry=False,
+        )
+
+    except OperationalError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Research queue temporarily unavailable; execution request saved",
+        ) from exc
 
     return job

@@ -323,76 +323,131 @@ Cross-platform reproducibility remains unverified.
 
 ---
 
-## Backend API
+## Backend Architecture
 
-AutoResearch provides a FastAPI REST API backed by PostgreSQL,
-with SQLAlchemy ORM and Alembic database migrations.
+AutoResearch uses a modular backend architecture consisting of:
 
-### Start the Backend
+- FastAPI and Pydantic for REST APIs and validation.
+- PostgreSQL, SQLAlchemy and Alembic for persistent storage.
+- Redis and Celery for asynchronous background execution.
+- Celery Beat for scheduled recovery scans.
+- Argon2id for password hashing.
+- JWT for authentication and user-level authorization.
+- Redis-backed rate limiting and persistent research quotas.
 
-1. Install application dependencies:
-
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-
-2. Copy `.env.example` to `.env` and configure the OpenAI API
-   key, PostgreSQL credentials, and database URL.
-
-3. Start PostgreSQL:
-
-   ```bash
-   docker compose up -d
-   ```
-
-4. Apply database migrations:
-
-   ```bash
-   python -m alembic upgrade head
-   ```
-
-5. Start the API:
-
-   ```bash
-   python -m uvicorn app.main:app --reload
-   ```
-
-Interactive API documentation is available at
-http://127.0.0.1:8000/docs.
-
-### REST Endpoints
+## Authentication
 
 | Method | Endpoint | Description |
 |---|---|---|
-| GET | `/health` | Application liveness |
-| POST | `/api/v1/jobs` | Create a research job |
-| GET | `/api/v1/jobs` | List research jobs |
-| GET | `/api/v1/jobs/{id}` | Retrieve job status |
-| POST | `/api/v1/jobs/{id}/execute` | Execute research |
-| GET | `/api/v1/jobs/{id}/report` | Retrieve completed report |
+| POST | `/api/v1/auth/register` | Register an account |
+| POST | `/api/v1/auth/login` | Obtain a JWT access token |
+| GET | `/api/v1/auth/me` | Retrieve authenticated user |
 
-### Job Lifecycle
+All research endpoints require a valid Bearer token.
+Users can only access their own jobs and reports.
 
-Pending → Running → Completed / Failed
+## Asynchronous Research Execution
 
-Jobs and generated reports are persisted in PostgreSQL.
-Conditional database updates prevent multiple execution requests
-from successfully claiming the same pending job.
+Research submission returns HTTP 202 Accepted after
+successful task publication.
 
-Each job uses an isolated output directory identified by its UUID
-to prevent collisions between reports and execution traces.
+The client polls the job status endpoint while a separate
+Celery worker executes the research pipeline.
 
-### Current Limitations
+PostgreSQL is the authoritative source of job status
+and generated reports.
 
-- Research execution is synchronous.
-- Interrupted executions may leave jobs in the running state.
-- Durable background processing and automated retries are not
-  implemented yet.
-- Authentication and user-level authorization are not implemented.
-- The application is intended for local development, not public access.
-- Research sources and report quality remain areas for improvement.
+## Reliability
 
----
+- Atomic database job claims.
+- Persistent execution attempt tracking.
+- Execution-token fencing to reject stale updates.
+- Isolated artifacts for each execution attempt.
+- Bounded OpenAI SDK retries and request timeouts.
+- Celery soft and hard execution time limits.
+- Database-backed dispatch recovery.
+- Scheduled recovery of stale running jobs.
+- Maximum of two execution attempts per job.
+
+## Security and Usage Limits
+
+| Operation | Limit |
+|---|---|
+| Registration | 5 requests per hour per IP |
+| Login | 10 requests per minute per IP |
+| Job creation | 20 requests per hour per user |
+| Research submissions | 5 new jobs per UTC day per user |
+| Access token lifetime | 30 minutes by default |
+
+Redis rate limiting uses atomic Lua scripts.
+Research quotas are persisted in PostgreSQL and
+serialized using user-level row locking.
+
+## Local Development
+
+Configure `.env` using `.env.example`, including
+database credentials, Redis URL, OpenAI API key
+and a securely generated JWT signing secret.
+
+Start infrastructure:
+
+```bash
+docker compose up -d
+python -m alembic upgrade head
+```
+
+Start the API:
+
+```bash
+python -m uvicorn app.main:app --reload
+```
+
+Start the research worker:
+
+```bash
+python -m celery \
+    -A app.workers.celery_app:celery_app \
+    worker --loglevel=INFO \
+    --pool=prefork --concurrency=1 \
+    --queues=research --hostname=research@%h
+```
+
+Start the maintenance worker:
+
+```bash
+python -m celery \
+    -A app.workers.celery_app:celery_app \
+    worker --loglevel=INFO \
+    --pool=solo --concurrency=1 \
+    --queues=maintenance --hostname=maintenance@%h
+```
+
+Start one Celery Beat scheduler:
+
+```bash
+python -m celery \
+    -A app.workers.celery_app:celery_app \
+    beat --loglevel=INFO
+```
+
+Starting workers and the recovery scheduler may execute
+previously submitted jobs and consume LLM API credits.
+
+## Current Limitations
+
+- The application uses short-lived access tokens without
+  refresh tokens or password reset functionality.
+- Per-user research quotas do not guarantee a global
+  monetary spending cap.
+- Task publication may produce duplicate messages.
+- Execution recovery does not provide exactly-once delivery.
+- The recovery threshold depends on enforced task deadlines.
+- Deployment, HTTPS, trusted proxy configuration and
+  global usage protection are planned improvements.
+
+The application remains intended for local development.
+
+
 ## Testing and Code Quality
 
 Install development dependencies:

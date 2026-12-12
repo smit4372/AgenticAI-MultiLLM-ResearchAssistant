@@ -9,11 +9,17 @@ from sqlalchemy.orm import Session
 from app.db.models import ResearchJob
 from app.db.session import get_db
 from app.schemas import JobCreate, JobResponse, JobStatus
+from app.security.dependencies import CurrentUser
 
 
 class JobService:
-    def __init__(self, db: Session):
+    def __init__(
+        self,
+        db: Session,
+        user_id: UUID,
+    ):
         self.db = db
+        self.user_id = user_id
 
     @staticmethod
     def _as_utc(value: datetime) -> datetime:
@@ -36,6 +42,7 @@ class JobService:
         job = ResearchJob(
             question=payload.question,
             status=JobStatus.PENDING.value,
+            user_id=self.user_id,
         )
 
         self.db.add(job)
@@ -45,17 +52,32 @@ class JobService:
         return self._to_response(job)
 
     def list_jobs(self) -> list[JobResponse]:
-        statement = select(ResearchJob).order_by(
-            ResearchJob.created_at.desc(),
-            ResearchJob.id.desc(),
+        statement = (
+            select(ResearchJob)
+            .where(ResearchJob.user_id == self.user_id)
+            .order_by(
+                ResearchJob.created_at.desc(),
+                ResearchJob.id.desc(),
+            )
         )
 
         jobs = self.db.scalars(statement).all()
 
         return [self._to_response(job) for job in jobs]
 
+    def _get_owned_job(
+        self,
+        job_id: UUID,
+    ) -> ResearchJob | None:
+        statement = select(ResearchJob).where(
+            ResearchJob.id == job_id,
+            ResearchJob.user_id == self.user_id,
+        )
+
+        return self.db.scalar(statement)
+
     def get_job(self, job_id: UUID) -> JobResponse | None:
-        job = self.db.get(ResearchJob, job_id)
+        job = self._get_owned_job(job_id)
 
         if job is None:
             return None
@@ -63,7 +85,7 @@ class JobService:
         return self._to_response(job)
 
     def get_report(self, job_id: UUID) -> str | None:
-        job = self.db.get(ResearchJob, job_id)
+        job = self._get_owned_job(job_id)
 
         if job is None:
             return None
@@ -73,5 +95,9 @@ class JobService:
 
 def get_job_service(
     db: Annotated[Session, Depends(get_db)],
+    current_user: CurrentUser,
 ) -> JobService:
-    return JobService(db)
+    return JobService(
+        db=db,
+        user_id=current_user.id,
+    )

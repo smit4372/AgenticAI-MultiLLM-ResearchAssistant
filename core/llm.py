@@ -15,6 +15,7 @@ import os
 from collections.abc import Callable
 from typing import Any
 
+from celery.exceptions import SoftTimeLimitExceeded
 from dotenv import load_dotenv
 from openai import OpenAI
 
@@ -34,6 +35,9 @@ load_dotenv()
 # exercise safe_parse() can run without a real API key present.
 _client: OpenAI | None = None
 
+LLM_TIMEOUT_SECONDS = 30.0
+LLM_MAX_RETRIES = 2
+
 
 def _get_client() -> OpenAI:
     """Return a cached OpenAI client, creating it on first use."""
@@ -44,7 +48,11 @@ def _get_client() -> OpenAI:
             raise RuntimeError(
                 "OPENAI_API_KEY not found. Create a .env file with OPENAI_API_KEY=your-key-here."
             )
-        _client = OpenAI(api_key=api_key)
+        _client = OpenAI(
+            api_key=api_key,
+            timeout=LLM_TIMEOUT_SECONDS,
+            max_retries=LLM_MAX_RETRIES,
+        )
     return _client
 
 
@@ -109,9 +117,14 @@ def chat(
         logger.debug("OpenAI response received (%d chars)", len(content))
         return content
 
+    except SoftTimeLimitExceeded:
+        raise
     except Exception as e:
-        logger.error("OpenAI API call failed: %s", e)
-        raise RuntimeError(f"LLM call failed: {e}") from e
+        logger.error(
+            "OpenAI API call failed (%s)",
+            type(e).__name__,
+        )
+        raise RuntimeError("LLM call failed") from e
 
 
 # JSON safe-parser
