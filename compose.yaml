@@ -1,3 +1,7 @@
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://redis:6379/0
+
 services:
   postgres:
     image: postgres:17
@@ -45,18 +49,32 @@ services:
     build: .
     image: autoresearch-backend:dev
     command: ["alembic", "upgrade", "head"]
-    environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    environment: *backend-env
     depends_on:
       postgres:
         condition: service_healthy
     restart: "no"
+  
+  research-worker:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker",
+              "--loglevel=INFO", "--pool=prefork", "--concurrency=1",
+              "--queues=research", "--hostname=research@%h"]
+    environment:
+      <<: *backend-env
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 330s
+    restart: unless-stopped
 
   api:
     image: autoresearch-backend:dev
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379/0
+      <<: *backend-env
       JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
       JWT_ACCESS_TOKEN_MINUTES: ${JWT_ACCESS_TOKEN_MINUTES:-30}
     ports:
@@ -64,6 +82,30 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  
+  maintenance-worker:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker",
+              "--loglevel=INFO", "--pool=solo", "--concurrency=1",
+              "--queues=maintenance", "--hostname=maintenance@%h"]
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  beat:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat",
+              "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
       redis:
         condition: service_healthy
     restart: unless-stopped
