@@ -15,6 +15,7 @@ AutoResearch decomposes a research question into smaller questions, retrieves ex
 
 ## Contents
 
+- [Research Workspace](#research-workspace)
 - [Features](#features)
 - [Architecture](#architecture)
 - [Quick start](#quick-start)
@@ -25,6 +26,126 @@ AutoResearch decomposes a research question into smaller questions, retrieves ex
 - [Verified results](#verified-results)
 - [Project structure](#project-structure)
 - [Limitations and roadmap](#limitations-and-roadmap)
+
+## Research Workspace
+
+AutoResearch provides a responsive web interface for submitting
+research questions, monitoring asynchronous execution, and reading
+structured AI-generated reports.
+
+### Frontend Features
+
+- Next.js App Router with React and TypeScript.
+- Responsive interface built with Tailwind CSS.
+- Account registration, login, logout and protected routes.
+- HTTP-only session cookies and origin-based CSRF protection.
+- Server-side backend-for-frontend (BFF) architecture.
+- Research submission, history, search and status filtering.
+- Automatic job-status polling with TanStack Query.
+- Database-derived research statistics.
+- Markdown report rendering with source hyperlinks.
+- Clipboard copying and Markdown file downloads.
+- Loading, empty, error and expired-session states.
+- Responsive desktop navigation and mobile layouts.
+
+### Frontend Architecture
+
+```mermaid
+flowchart TD
+    A[Browser - React UI] --> B[Next.js Route Handlers]
+    B --> C[FastAPI REST API]
+    C --> D[(PostgreSQL)]
+    C --> E[(Redis)]
+    E --> F[Celery Research Worker]
+    E --> G[Celery Maintenance Worker]
+    H[Celery Beat] --> E
+    F --> I[Multi-Agent Research Engine]
+    F --> D
+    G --> D
+```
+
+The browser communicates with same-origin Next.js endpoints.
+Next.js stores authentication tokens in HTTP-only cookies and
+forwards authenticated requests to FastAPI.
+
+FastAPI remains responsible for authentication, authorization,
+job ownership, rate limits and research quotas.
+
+### Running the Frontend
+
+Requires Node.js 24 and npm. The exact Node.js version is
+recorded in `.nvmrc`.
+
+From the repository root:
+
+```bash
+nvm use
+cd frontend
+npm ci
+cp .env.example .env.local
+npm run dev
+```
+
+Configure the frontend environment:
+
+```dotenv
+BACKEND_URL=http://127.0.0.1:8000
+APP_ORIGIN=http://localhost:3000
+```
+
+Start PostgreSQL, Redis, FastAPI and the research worker using
+the backend setup instructions.
+
+Open http://localhost:3000 to access AutoResearch.
+
+### Frontend Testing
+
+```bash
+cd frontend
+npm ci
+npx playwright install chromium
+
+npx eslint .
+npm run typecheck
+npm run test:e2e
+npm run build
+```
+
+Playwright starts an isolated mock backend and Next.js test server.
+The tests do not require OpenAI credentials or execute paid research.
+
+Browser tests cover:
+
+- Landing page navigation.
+- Protected route redirection.
+- Registration, login and session persistence.
+- Invalid credential handling.
+- Logout and session removal.
+- Research submission, polling and report downloads.
+- Cross-origin mutation rejection.
+- Mobile navigation and horizontal overflow.
+
+## Latest Verified Engineering Results
+
+| Metric | Result |
+|---|---:|
+| Backend automated tests (M4 Linux CI) | 180 passed |
+| Frontend browser tests (local) | 8 passed |
+| Total verified automated test cases | 188 |
+| Backend statement and branch coverage | 96.13% |
+| Backend minimum coverage requirement | 80% |
+| Frontend production build | Passed |
+| Observed frontend submission response | 50 ms |
+| Live frontend-initiated research execution | 88.47 seconds |
+| Generated report length | 4,110 characters |
+| Duplicate task handling time | 3.47 ms |
+
+The live duplicate-delivery verification submitted two task
+messages for the same research job. One executed the research
+pipeline successfully, while the duplicate was skipped.
+
+Latency figures represent individual observed executions,
+not statistically aggregated performance benchmarks.
 
 ## Features
 
@@ -356,6 +477,15 @@ The script checks allowed and blocked requests, counter values, and key expirati
 GitHub Actions is configured to provision PostgreSQL and Redis, install pinned dependencies, lint and format-check the code, apply migrations, verify Redis rate limiting, and run pytest with an 80% combined coverage gate. See the [workflow history](https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant/actions) for actual run status.
 
 ## Verified results
+| Metric | Verified result |
+|---|---:|
+| Automated tests passed | 180 |
+| Linux CI statement and branch coverage | 96.13% |
+| Minimum coverage threshold | 80% |
+| CI test execution time | 3.64 seconds |
+| Complete CI workflow duration | 54 seconds |
+| Live asynchronous research execution | 81.00 seconds |
+| Ruff violations | 0 |
 
 ### Automated testing
 
