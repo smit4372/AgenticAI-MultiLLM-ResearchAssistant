@@ -1,454 +1,310 @@
-# AutoResearch
-A modular, multi-agent research pipeline that decomposes research questions, retrieves information from external sources, evaluates findings, and generates source-attributed Markdown reports.
+# AutoResearch 2.0
 
-# Project Status
-AutoResearch 1.0 is a functional Python command-line application. AutoResearch 2.0 is under active development, with the goal of transforming the existing research engine into a tested, reliable, and deployable research application.
+**An asynchronous, multi-agent AI research platform with a secure REST API and a fault-aware background execution pipeline.**
 
-Current development focuses on engineering foundations, reproducibility, automated testing, and reliability.
+AutoResearch decomposes a research question into smaller questions, retrieves external evidence, extracts facts, critiques the findings, and generates a source-attributed Markdown report. Originally a Python CLI, the project now includes a FastAPI backend, persistent research jobs, asynchronous workers, authentication, and usage controls.
 
----
+[![CI](https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant/actions/workflows/ci.yml/badge.svg)](https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/Python-3.14.7-3776AB)
+![FastAPI](https://img.shields.io/badge/FastAPI-REST_API-009688)
+![PostgreSQL](https://img.shields.io/badge/PostgreSQL-17-4169E1)
+![Redis](https://img.shields.io/badge/Redis-7.4-DC382D)
+![Celery](https://img.shields.io/badge/Celery-Workers-37814A)
 
-## Setup
+> **Status:** Backend implemented and locally verified; Milestone 4 CI and merge are pending. Frontend, deployment, and formal performance and research-quality benchmarking are upcoming. This is a local-development application, not a public production service.
+
+## Contents
+
+- [Features](#features)
+- [Architecture](#architecture)
+- [Quick start](#quick-start)
+- [API usage](#api-usage)
+- [CLI usage](#cli-usage)
+- [Reliability and security](#reliability-and-security)
+- [Testing and continuous integration](#testing-and-continuous-integration)
+- [Verified results](#verified-results)
+- [Project structure](#project-structure)
+- [Limitations and roadmap](#limitations-and-roadmap)
+
+## Features
+
+- Five specialized research agents with a bounded critique and retrieval loop.
+- Wikipedia and DuckDuckGo Instant Answer retrieval, structured agent messages, and Markdown reports with source references.
+- Versioned REST API with Pydantic validation and interactive OpenAPI documentation.
+- PostgreSQL-backed research jobs, user accounts, execution attempts, and reports; Alembic schema migrations.
+- Asynchronous Celery execution through Redis, with database-backed recovery and periodic maintenance.
+- Atomic job claims, execution-token fencing, and attempt-specific artifact directories.
+- Argon2id password hashing, signed JWT access tokens, and owner-scoped job access.
+- Redis-backed request throttling and persistent per-user daily research quotas.
+- Offline unit and API tests, real PostgreSQL integration tests, Redis verification, and automated CI quality gates.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    C[API client] --> A[FastAPI / Pydantic]
+    A --> P[(PostgreSQL)]
+    A --> R[(Redis)]
+    B[Celery Beat] --> R
+    R --> W[Research worker]
+    R --> M[Maintenance worker]
+    W --> E[Multi-agent research engine]
+    E --> O[OpenAI API]
+    E --> S[Wikipedia / DuckDuckGo]
+    W --> P
+    W --> F[Markdown reports / JSON traces]
+    M --> P
+    M --> R
+```
+
+PostgreSQL is the authoritative store for job state and report content. Redis acts as the Celery message broker and rate-limit counter store; Celery result storage is disabled. The API, research worker, maintenance worker, and scheduler share a modular Python codebase rather than independent microservices.
+
+### Research engine
+
+```mermaid
+flowchart TD
+    Q[Research question] --> PL[Planner]
+    PL --> R[Retriever]
+    R --> S[Summarizer]
+    S --> C[Critic]
+    C --> D{More research needed and loop budget remains?}
+    D -->|Yes| R
+    D -->|No| W[Writer]
+    W --> O[Source-attributed Markdown report]
+```
+
+| Agent | Responsibility |
+|---|---|
+| Planner | Decomposes the question into sub-questions, keywords, and scope. |
+| Retriever | Fetches external search evidence without an LLM call. |
+| Summarizer | Extracts source-attributed facts from retrieved snippets. |
+| Critic | Identifies gaps and contradictions and recommends follow-up research. |
+| Writer | Synthesizes findings into a Markdown report. |
+
+The orchestrator controls the bounded retrieval loop (maximum two iterations). Internal message contracts use `TypedDict` plus custom runtime checks; API contracts use Pydantic. The JSON wrapper strips common Markdown fences and can request one fresh response after a parse failure. The Writer returns Markdown rather than JSON. These mechanisms improve structure and testability, but do not guarantee factual correctness or complete schema compliance.
+
+## Quick start
 
 ### Prerequisites
 
-- Python 3.14.7 (verified development environment)
-- Git
-- An OpenAI API key with available API credits
+- Python 3.14.7 (verified local version)
+- Git and Docker with Docker Compose
+- An OpenAI API key with available credits **only for live research**
 
-The current pinned dependencies have been verified on macOS ARM64.
-Other Python versions and operating systems have not yet been validated.
+Local development has been verified on macOS ARM64. Earlier backend CI passed on Linux; the current M4 CI run is pending a dependency fix.
 
-### Installation
+### 1. Install dependencies
 
 ```bash
 git clone https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant.git
 cd AgenticAI-MultiLLM-ResearchAssistant
-
-python3 -m venv .venv
+python3.14 -m venv .venv
 source .venv/bin/activate
-
 python -m pip install -r requirements.txt
 python -m pip check
 ```
 
-### Environment Configuration
-
-Create a local environment configuration file:
+### 2. Configure local environment
 
 ```bash
 cp -n .env.example .env
 chmod 600 .env
 ```
 
-Open `.env` and configure your OpenAI API key:
+Edit `.env` using the following example. Replace placeholders with your own values; use a URL-safe database password or percent-encode it inside the connection URLs.
 
 ```dotenv
-OPENAI_API_KEY=your_api_key_here
+OPENAI_API_KEY=
+POSTGRES_USER=autoresearch
+POSTGRES_PASSWORD=replace_with_local_password
+POSTGRES_DB=autoresearch
+DATABASE_URL=postgresql+psycopg://autoresearch:replace_with_local_password@127.0.0.1:5433/autoresearch
+TEST_DATABASE_URL=postgresql+psycopg://autoresearch:replace_with_local_password@127.0.0.1:5433/autoresearch_test
+REDIS_URL=redis://127.0.0.1:6379/0
+JWT_SECRET_KEY=
+JWT_ACCESS_TOKEN_MINUTES=30
 ```
 
-Never commit API credentials. The `.env` file is excluded from Git.
-
-### Verify Installation
+Generate a random JWT signing secret locally and paste it into `.env`:
 
 ```bash
-python main.py --help
+python -c 'import secrets; print(secrets.token_hex(32))'
 ```
 
-The CLI help command does not require a live API request.
+Set `OPENAI_API_KEY` before running live research. Never commit `.env`, real tokens, API keys, or generated private reports. The Compose services are bound to localhost; the example Redis instance is not configured for public access.
 
-Running a research question requires internet access and may incur
-OpenAI API charges.
-
-## Usage
+### 3. Start PostgreSQL and Redis
 
 ```bash
-# Single question
-python main.py "How does CRISPR work?"
-
-# With verbose logs (see every agent's steps)
-python main.py "How does CRISPR work?" --verbose
-
-# Run all 3 sample questions from the assignment
-python main.py --run-samples
-
-# Select a model for the Writer agent
-python main.py "How does CRISPR work?" --writer-model gpt-4o-mini
-```
-
-Output files are saved to the `outputs/` directory:
-- `outputs/<question-slug>.md` — the research report
-- `outputs/run_trace_<question-slug>.json` — full agent message log
-
----
-
-## Architecture
-
-```
-User question (str)
-      │
-      ▼
-┌─────────────┐
-│  AGENT-01   │  Planner — decomposes question into 3-6 sub-questions
-│  Planner    │  Output: { sub_questions[], keywords[], scope }
-└──────┬──────┘
-       │
-       │  ┌─────────────────────────────────────────────┐
-       │  │  Retrieval loop (max 2 iterations)          │
-       ▼  │                                             │
-┌─────────────┐                                         │
-│  AGENT-02   │  Retriever — fetches Wikipedia + DDG    │
-│  Retriever  │  Output: { snippets[{text,url,title}] } │
-└──────┬──────┘                                         │
-       │                                                │
-       ▼                                                │
-┌─────────────┐                                         │
-│  AGENT-03   │  Summarizer — extracts 3-5 key facts    │
-│  Summarizer │  Output: { facts[{claim,url,conf}] }    │
-└──────┬──────┘                                         │
-       │  (runs once per sub-question)                  │
-       ▼                                                │
-┌─────────────┐                                         │
-│  AGENT-04   │  Critic — reviews ALL facts             │
-│  Critic     │  Output: { gaps, contradictions,        │
-└──────┬──────┘           requery_needed,               │
-       │                  requery_questions }           │
-       │  requery_needed=True ───────────────────────── ┘
-       │  requery_needed=False (or max loops hit)
-       ▼
-┌─────────────┐
-│  AGENT-05   │  Writer — writes final Markdown report
-│  Writer     │  Output: Markdown string (saved to disk)
-└─────────────┘
-```
-
-### Agent Communication Protocol
-
-Structured inter-agent messages are represented using Python TypedDict
-definitions in `core/schemas.py`.
-
-The existing implementation uses a custom `validate()` function to check
-required fields, alongside agent-specific validation logic.
-
-TypedDict annotations do not provide automatic runtime type validation.
-More comprehensive validation is planned for future development.
-
-The Writer produces a plain Markdown string rather than a JSON object.
-
----
-
-## Project Structure
-
-```text
-AutoResearch/
-├── agents/
-│   ├── __init__.py
-│   ├── planner.py
-│   ├── retriever.py
-│   ├── summarizer.py
-│   ├── critic.py
-│   └── writer.py
-├── core/
-│   ├── __init__.py
-│   ├── llm.py
-│   ├── schemas.py
-│   └── orchestrator.py
-├── main.py
-├── requirements.txt
-├── .env.example
-├── .gitignore
-├── WrittenAnalysys.pdf
-├── readme.md
-├── app/
-│   ├── __init__.py
-│   ├── main.py
-│   ├── schemas.py
-│   ├── db/
-│   │   ├── models.py
-│   │   └── session.py
-│   ├── routers/
-│   │   └── jobs.py
-│   └── services/
-│       ├── jobs.py
-│       └── research.py
-├── alembic/
-│   ├── versions/
-│   └── env.py
-├── alembic.ini
-├── compose.yaml
-└── tests/
-    ├── unit/
-    ├── integration/
-    │   ├── test_api.py
-    │   ├── test_orchestrator.py
-    │   └── test_postgres.py
-    └── conftest.py
-```
-
-Generated reports and execution traces are stored in `outputs/`.
-Local credentials, virtual environments, and generated outputs are
-excluded from Git.
-
-
-## Agent Design Decisions
-
-### Why TypedDict instead of dataclasses or Pydantic?
-
-TypedDict provides lightweight type annotations for dictionary-based
-message contracts. These dictionaries can be serialized directly to JSON.
-
-The current implementation supplements these annotations with custom
-runtime validation. Pydantic may provide stronger validation as the
-application evolves toward a REST API.
-
-### Why is the Retriever the only agent with no LLM call?
-
-The Retriever executes keyword-based searches using external retrieval
-services. The Planner is responsible for generating search keywords.
-
-Avoiding additional LLM calls during retrieval reduces model usage and
-keeps retrieval logic separate from research planning.
-
-External search results are not guaranteed to remain consistent over time.
-
-### Why does the Critic not enforce the 2-loop limit itself?
-Separation of concerns. The Critic answers: *"is more research needed?"*
-The Orchestrator answers: *"are we allowed to do more?"* Mixing those
-decisions would make both harder to test independently.
-
-### Why `temperature=0.1` for the Summarizer?
-The Summarizer's job is faithful extraction — it must report what the
-source says, not what it "thinks" the source means. Low temperature
-minimises the chance of the LLM paraphrasing facts into inaccuracies.
-
-### safe_parse() retry strategy
-
-The JSON parser attempts to remove Markdown code fences before parsing
-the model response.
-
-When parsing fails, a supplied retry function can request a fresh
-response once. The chat_json() wrapper uses a lower temperature and an
-explicit JSON-only instruction for this retry.
-
-The current implementation does not guarantee recovery from every
-malformed response or enforce the complete expected JSON structure.
-
----
-
-## Known Limitations
-
-1. **Wikipedia + DuckDuckGo only** — Sources are limited to free APIs.
-   Paywalled or niche academic sources are not accessible.
-
-2. **DuckDuckGo Instant Answers are sparse** — The DDG API only returns
-   an abstract for well-known topics. Many queries return nothing from DDG
-   and rely entirely on Wikipedia.
-
-3. **Facts not attributed to sub-questions** — The Critic receives all
-   facts as a flat list, without labels indicating which sub-question each
-   fact came from. This can make gap detection less precise.
-
-4. **No cross-run memory** — Each run is fully independent. The system
-   cannot build on previous research runs.
-
-5. **Token limits on snippets** — Wikipedia extracts are capped at 2000
-   characters to stay within model context limits. Long articles are
-   truncated and nuanced details may be lost.
-
-6. **Max 2 retrieval loops** — Cost control limits depth. Complex topics
-   may need more iterations than the hard cap allows.
-
-7. **Citation correctness** — Generated citations are not independently
-   verified for relevance, factual support, or valid Markdown formatting.
-
-8. **Runtime validation** — Existing validation does not comprehensively
-   enforce nested data types and structured response constraints.
-
-9. **Execution model** — Research runs synchronously through a CLI.
-   There is no REST API, background job queue, authentication, or database
-   persistence.
-
-10. **Observability** — Execution traces are available, but systematic
-    token consumption, API cost, and per-agent latency measurements are
-    not yet implemented.
-
----
-
-## Engineering Baseline
-
-### Development Environment
-
-| Component | Verified configuration |
-|---|---|
-| Platform | macOS ARM64 |
-| Python | 3.14.7 |
-| OpenAI SDK | 3.60.0 |
-| Dependency management | 19 pinned packages |
-| Default LLM | gpt-4o-mini |
-| Baseline commit | 6d99778 |
-
-### Initial Execution Results
-
-Research question:
-
-> Explain the architecture and key innovations of the Transformer model.
-
-| Metric | Observed result |
-|---|---|
-| Execution date | November 27, 2026 |
-| End-to-end elapsed time | 79.15 seconds |
-| User CPU time | 1.27 seconds |
-| System CPU time | 0.20 seconds |
-| Generated Markdown report | 4,047 bytes |
-| Generated JSON trace | 69,798 bytes |
-| Execution status | Successful |
-
-These measurements represent one live execution, not a statistical
-performance benchmark.
-
-Initial report inspection identified limitations in citation formatting,
-source relevance, technical depth, and factual precision.
-
-Actual token consumption, API cost, research quality scores, and
-concurrent workload performance have not yet been measured.
-
-### Reproducibility
-
-The pinned dependencies were installed in a separate Python virtual
-environment on the same development machine. Dependency checks, CLI
-startup, and representative offline tests completed successfully,
-as reported during local verification.
-
-Cross-platform reproducibility remains unverified.
-
----
-
-## Backend Architecture
-
-AutoResearch uses a modular backend architecture consisting of:
-
-- FastAPI and Pydantic for REST APIs and validation.
-- PostgreSQL, SQLAlchemy and Alembic for persistent storage.
-- Redis and Celery for asynchronous background execution.
-- Celery Beat for scheduled recovery scans.
-- Argon2id for password hashing.
-- JWT for authentication and user-level authorization.
-- Redis-backed rate limiting and persistent research quotas.
-
-## Authentication
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/api/v1/auth/register` | Register an account |
-| POST | `/api/v1/auth/login` | Obtain a JWT access token |
-| GET | `/api/v1/auth/me` | Retrieve authenticated user |
-
-All research endpoints require a valid Bearer token.
-Users can only access their own jobs and reports.
-
-## Asynchronous Research Execution
-
-Research submission returns HTTP 202 Accepted after
-successful task publication.
-
-The client polls the job status endpoint while a separate
-Celery worker executes the research pipeline.
-
-PostgreSQL is the authoritative source of job status
-and generated reports.
-
-## Reliability
-
-- Atomic database job claims.
-- Persistent execution attempt tracking.
-- Execution-token fencing to reject stale updates.
-- Isolated artifacts for each execution attempt.
-- Bounded OpenAI SDK retries and request timeouts.
-- Celery soft and hard execution time limits.
-- Database-backed dispatch recovery.
-- Scheduled recovery of stale running jobs.
-- Maximum of two execution attempts per job.
-
-## Security and Usage Limits
-
-| Operation | Limit |
-|---|---|
-| Registration | 5 requests per hour per IP |
-| Login | 10 requests per minute per IP |
-| Job creation | 20 requests per hour per user |
-| Research submissions | 5 new jobs per UTC day per user |
-| Access token lifetime | 30 minutes by default |
-
-Redis rate limiting uses atomic Lua scripts.
-Research quotas are persisted in PostgreSQL and
-serialized using user-level row locking.
-
-## Local Development
-
-Configure `.env` using `.env.example`, including
-database credentials, Redis URL, OpenAI API key
-and a securely generated JWT signing secret.
-
-Start infrastructure:
-
-```bash
-docker compose up -d
+docker compose up -d --wait
+docker compose ps
 python -m alembic upgrade head
 ```
 
-Start the API:
+PostgreSQL is published on local port `5433` and Redis on `6379`. Named Docker volumes preserve data between normal restarts.
+
+### 4. Start the API and workers
+
+Run each process from the repository root in a separate terminal with the virtual environment activated.
+
+**API**
 
 ```bash
 python -m uvicorn app.main:app --reload
 ```
 
-Start the research worker:
+**Research worker**
 
 ```bash
-python -m celery \
-    -A app.workers.celery_app:celery_app \
-    worker --loglevel=INFO \
-    --pool=prefork --concurrency=1 \
+python -m celery -A app.workers.celery_app:celery_app \
+    worker --loglevel=INFO --pool=prefork --concurrency=1 \
     --queues=research --hostname=research@%h
 ```
 
-Start the maintenance worker:
+**Maintenance worker (for automatic recovery)**
 
 ```bash
-python -m celery \
-    -A app.workers.celery_app:celery_app \
-    worker --loglevel=INFO \
-    --pool=solo --concurrency=1 \
+python -m celery -A app.workers.celery_app:celery_app \
+    worker --loglevel=INFO --pool=solo --concurrency=1 \
     --queues=maintenance --hostname=maintenance@%h
 ```
 
-Start one Celery Beat scheduler:
+**Scheduler (optional for basic API use; required for automatic recovery)**
 
 ```bash
-python -m celery \
-    -A app.workers.celery_app:celery_app \
-    beat --loglevel=INFO
+python -m celery -A app.workers.celery_app:celery_app beat --loglevel=INFO
 ```
 
-Starting workers and the recovery scheduler may execute
-previously submitted jobs and consume LLM API credits.
+Run only one Beat scheduler. Inspect previously submitted pending and running jobs before starting workers or the scheduler: queued or recovered jobs can initiate paid LLM requests. Use prefork for research tasks requiring process-level time limits; the solo pool does not provide equivalent enforcement.
 
-## Current Limitations
+Open [Swagger UI](http://127.0.0.1:8000/docs) or [ReDoc](http://127.0.0.1:8000/redoc). The liveness endpoint is `http://127.0.0.1:8000/health`; it does not certify database or broker health.
 
-- The application uses short-lived access tokens without
-  refresh tokens or password reset functionality.
-- Per-user research quotas do not guarantee a global
-  monetary spending cap.
-- Task publication may produce duplicate messages.
-- Execution recovery does not provide exactly-once delivery.
-- The recovery threshold depends on enforced task deadlines.
-- Deployment, HTTPS, trusted proxy configuration and
-  global usage protection are planned improvements.
+To shut down, stop Beat, stop the workers gracefully after active jobs finish, stop Uvicorn, and run `docker compose stop`. Do not remove volumes unless you intentionally want to delete stored data.
 
-The application remains intended for local development.
+## API usage
 
+| Method | Endpoint | Purpose | Success |
+|---|---|---|---|
+| GET | `/` | Application information | 200 |
+| GET | `/health` | Application liveness | 200 |
+| POST | `/api/v1/auth/register` | Register an account | 201 |
+| POST | `/api/v1/auth/login` | Obtain access token (form data) | 200 |
+| GET | `/api/v1/auth/me` | Current authenticated user | 200 |
+| POST | `/api/v1/jobs` | Create a pending job | 201 |
+| GET | `/api/v1/jobs` | List owned jobs | 200 |
+| GET | `/api/v1/jobs/{id}` | Retrieve job status | 200 |
+| POST | `/api/v1/jobs/{id}/execute` | Submit background execution | 202 |
+| GET | `/api/v1/jobs/{id}/report` | Retrieve completed report | 200 |
 
-## Testing and Code Quality
+All research endpoints and `/auth/me` require `Authorization: Bearer <token>`.
+
+### Example workflow
+
+In Swagger UI, register a disposable local account, click **Authorize**, enter the account email as the username and its password, and use the jobs endpoints. Alternatively, use `curl` (the examples below use dummy local credentials; do not reuse them elsewhere).
+
+```bash
+BASE=http://127.0.0.1:8000/api/v1
+
+curl -sS -X POST "$BASE/auth/register" \
+    -H 'Content-Type: application/json' \
+    -d '{"email":"demo@example.com","password":"LocalDemoPassword123!"}'
+
+TOKEN=$(curl -fsS -X POST "$BASE/auth/login" \
+    --data-urlencode 'username=demo@example.com' \
+    --data-urlencode 'password=LocalDemoPassword123!' \
+    | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')
+
+JOB_ID=$(curl -fsS -X POST "$BASE/jobs" \
+    -H "Authorization: Bearer $TOKEN" \
+    -H 'Content-Type: application/json' \
+    -d '{"question":"How do Redis and PostgreSQL complement each other?"}' \
+    | python -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+```
+
+Submit once (requires the research worker and may incur OpenAI charges):
+
+```bash
+curl -i -X POST "$BASE/jobs/$JOB_ID/execute" \
+    -H "Authorization: Bearer $TOKEN"
+```
+
+Poll job status, then retrieve the report once the status is `completed`:
+
+```bash
+curl -sS "$BASE/jobs/$JOB_ID" \
+    -H "Authorization: Bearer $TOKEN"
+
+curl -sS "$BASE/jobs/$JOB_ID/report" \
+    -H "Authorization: Bearer $TOKEN"
+```
+
+The API acknowledges task publication with HTTP 202; the returned status may still be `pending`. Creating a job alone does not trigger research. The usual lifecycle is `pending → running → completed/failed`; recovery may return a stale running job to pending for another attempt.
+
+| Error | Meaning |
+|---|---|
+| 401 | Missing, invalid, or expired credentials |
+| 404 | Missing job, inaccessible job, or missing report |
+| 409 | Invalid job state, report not ready, or duplicate account |
+| 422 | Request validation failed |
+| 429 | Request rate limit or daily quota exceeded |
+| 503 | Rate limiter or task broker unavailable |
+
+If task publication returns 503 with `execution request saved`, the job remains eligible for automatic redispatch. Do not assume the execution was canceled.
+
+### Artifacts
+
+Background executions save artifacts under `outputs/<job-uuid>/<execution-token>/`, including a Markdown report and a JSON execution trace. The report is also persisted in PostgreSQL and is available through the authenticated API. Legacy ownerless jobs are retained but hidden from user endpoints and excluded from scheduled recovery.
+
+## CLI usage
+
+The original standalone CLI remains available; it does not require PostgreSQL, Redis, or a user account. Live CLI runs still require an OpenAI API key and internet access. The API's user quotas do not apply to direct CLI use.
+
+```bash
+python main.py --help
+python main.py "How does CRISPR work?"
+python main.py "How does CRISPR work?" --verbose
+python main.py "How does CRISPR work?" --writer-model gpt-4o-mini
+python main.py --run-samples
+```
+
+CLI outputs use `outputs/<question-slug>.md` and `outputs/run_trace_<question-slug>.json`. Running the sample batch may make multiple paid API requests.
+
+## Reliability and security
+
+### Execution safeguards
+
+| Policy | Initial value |
+|---|---:|
+| OpenAI SDK request timeout | 30 seconds |
+| Maximum SDK retries per logical request | 2 |
+| Worker soft / hard limits | 240 / 300 seconds |
+| Redis visibility timeout | 600 seconds |
+| Stale running-job threshold | 360 seconds |
+| Pending-job redispatch interval | 120 seconds |
+| Recovery scan interval | 30 seconds |
+| Maximum execution attempts per job | 2 |
+
+These are development policy defaults, not measured optimal settings. SDK request timeout is not a whole-job wall-clock guarantee; JSON repair can issue another logical request.
+
+- **Atomic claiming:** A conditional database UPDATE allows a pending job to be claimed only once per attempt.
+- **Fencing:** Final status and report updates require the current execution token, preventing obsolete workers from overwriting a newer attempt's database outcome.
+- **Persistent dispatch:** Execution intent is committed before publishing to Redis. Maintenance scans redispatch eligible pending jobs if needed. This is a simplified database-backed recovery mechanism, not a full transactional outbox.
+- **Crash recovery:** Stale running jobs with remaining attempts become pending; exhausted jobs become failed. PostgreSQL row locking and `SKIP LOCKED` coordinate pending-job dispatch scans.
+- **Acknowledgment:** Research tasks use late acknowledgment. Duplicate messages remain possible; database claims and fencing protect the stored outcome, not exactly-once external API calls.
+
+### Authentication and usage protection
+
+| Operation | Limit |
+|---|---|
+| Registration | 5 requests/hour/IP |
+| Login | 10 requests/minute/IP |
+| Job creation | 20 requests/hour/user |
+| New research submissions | 5 jobs/UTC calendar day/user |
+| JWT access token | 30 minutes by default |
+
+Passwords are hashed using Argon2id; JWT verification checks the signing algorithm, issuer, audience, expiration, and subject. Owner-scoped database queries prevent cross-user job and report access. Rate limits use atomic Redis Lua scripts and fail closed when Redis is unavailable. Daily quota checks serialize competing requests with PostgreSQL user-row locks; repeated submissions of the same job do not consume another allocation.
+
+## Testing and continuous integration
 
 Install development dependencies:
 
@@ -456,53 +312,150 @@ Install development dependencies:
 python -m pip install -r requirements-dev.txt
 ```
 
-Run offline automated tests:
+Run lint and formatting checks, then the offline test suite:
 
 ```bash
-python -m pytest tests/ -q -m "not postgres"
+ruff check agents core app main.py tests scripts
+ruff format --check agents core app main.py tests scripts
+python -m pytest tests/ -q -m 'not postgres'
 ```
 
-To run PostgreSQL integration tests, create a dedicated
-`autoresearch_test` database, configure `TEST_DATABASE_URL`,
-and apply Alembic migrations to that database.
+### Real PostgreSQL tests
 
-Run the complete test suite:
+Start Docker Compose and create the dedicated test database once if it does not exist:
+
+```bash
+docker compose up -d --wait
+docker compose exec postgres psql -U autoresearch -d postgres \
+    -c 'CREATE DATABASE autoresearch_test;'
+```
+
+If PostgreSQL reports that the database already exists, continue. Set `TEST_DATABASE_URL` in `.env` to the dedicated local test database, then migrate that database:
+
+```bash
+DATABASE_URL="$(python -c 'from dotenv import dotenv_values; print(dotenv_values(".env")["TEST_DATABASE_URL"])')" \
+    python -m alembic upgrade head
+```
+
+Run the full automated suite:
 
 ```bash
 RUN_POSTGRES_TESTS=1 python -m pytest tests/ -q \
-    --cov=agents \
-    --cov=core \
-    --cov=app \
-    --cov-report=term-missing \
-    --cov-fail-under=80
+    --cov=agents --cov=core --cov=app \
+    --cov-report=term-missing --cov-fail-under=80
 ```
 
-### Verified Local Results
+Run the separate real Redis verification script:
 
-| Metric | Result |
-|---|---:|
-| Automated tests | 122 |
-| Passing tests | 122 |
-| Combined statement and branch coverage | 97.62% |
-| Minimum coverage threshold | 80% |
-| Observed test runtime | 0.84 seconds |
-| Ruff violations in checked modules | 0 |
+```bash
+python -m scripts.verify_rate_limit
+```
 
-Results measured on macOS ARM64 using Python 3.14.7.
+The script checks allowed and blocked requests, counter values, and key expiration, and removes its temporary key afterward. Automated tests mock external research calls and do not require paid LLM requests. Ordinary Python network access is guarded during tests; native database connections are not a general network sandbox.
 
-The test suite includes mocked agent execution, HTTP retrieval
-failure handling, API validation, database persistence,
-job lifecycle transitions, PostgreSQL constraints, competing
-execution requests, and job-specific output isolation.
+GitHub Actions is configured to provision PostgreSQL and Redis, install pinned dependencies, lint and format-check the code, apply migrations, verify Redis rate limiting, and run pytest with an 80% combined coverage gate. See the [workflow history](https://github.com/smit4372/AgenticAI-MultiLLM-ResearchAssistant/actions) for actual run status.
 
-GitHub Actions provisions PostgreSQL, applies database migrations,
-runs lint and formatting checks, and enforces the coverage threshold.
+## Verified results
 
-Automated tests require no paid LLM API requests.
+### Automated testing
 
-### Continuous Integration
+| Milestone / check | Observed result |
+|---|---|
+| M2: agent and engine tests | 88 passed; 99.80% combined coverage |
+| M3: API and database tests | 122 passed; 97.62% combined coverage |
+| M4: latest complete local suite | 178 passed; 96.67% combined coverage; 1.93 s |
+| Subsequent PostgreSQL quota test | 1 passed; 0.16 s |
+| Real Redis verification | 3 allowed, fourth blocked; counter and TTL verified |
+| Prefork timeout probe | Soft limit at 3 s, hard limit at 5 s; child killed and replaced |
 
-GitHub Actions runs linting, formatting checks, automated tests,
-and coverage enforcement on pushes and pull requests targeting main.
+Coverage scope expanded from `agents` and `core` in M2 to `agents`, `core`, and `app` in later milestones. Counts and coverage are local observations, not estimates. The final recovery test and complete M4 Linux CI result are pending confirmation; the 180-test target is not represented as an achieved result.
 
-The workflow uses a Linux runner and does not require API credentials.
+### Live research observations
+
+| Metric | CLI baseline | Asynchronous worker |
+|---|---:|---:|
+| Research topic | Transformer architecture | Redis and PostgreSQL |
+| Observed elapsed time | 79.15 s | 80.996 s |
+| Outcome | Report and trace generated | Job completed; report and trace generated |
+| Report size | 4,047 bytes | Not measured |
+| Trace size | 69,798 bytes | Not measured |
+
+The CLI baseline was recorded on November 27, 2026; the live asynchronous run was recorded on December 12, 2026. These are individual executions on different questions, not a controlled performance comparison. Asynchronous execution removes the need to hold the HTTP request open during research; HTTP submission latency, research quality, token usage, and cost improvements have not yet been quantified.
+
+## Project structure
+
+```text
+AutoResearch/
+├── agents/                 # Planner, retriever, summarizer, critic, writer
+├── core/
+│   ├── llm.py              # OpenAI wrapper and JSON repair
+│   ├── schemas.py          # Internal agent contracts
+│   └── orchestrator.py     # Research pipeline
+├── app/
+│   ├── main.py             # FastAPI application
+│   ├── schemas.py          # API request and response models
+│   ├── db/
+│   │   ├── models.py       # SQLAlchemy models
+│   │   └── session.py      # Engine and session management
+│   ├── routers/
+│   │   ├── auth.py
+│   │   └── jobs.py
+│   ├── security/
+│   │   ├── dependencies.py
+│   │   ├── passwords.py
+│   │   ├── tokens.py
+│   │   └── rate_limit.py
+│   ├── services/
+│   │   ├── auth.py
+│   │   ├── jobs.py
+│   │   ├── research.py
+│   │   └── recovery.py
+│   └── workers/
+│       ├── celery_app.py
+│       └── tasks.py
+├── alembic/                # Schema migrations
+├── scripts/
+│   └── verify_rate_limit.py
+├── tests/
+│   ├── unit/
+│   ├── integration/
+│   └── conftest.py
+├── .github/workflows/ci.yml
+├── main.py                 # Standalone CLI
+├── compose.yaml
+├── alembic.ini
+├── pyproject.toml
+├── requirements.txt
+├── requirements-dev.txt
+├── .env.example
+└── readme.md
+```
+
+Package initializers and generated files are omitted for clarity. The `outputs/` directory, local credentials, and virtual environments are excluded from Git.
+
+## Limitations and roadmap
+
+### Current limitations
+
+- Retrieval is limited to Wikipedia and DuckDuckGo Instant Answers; results can be sparse, and long extracts are truncated.
+- Generated citations and claims are not independently verified. Internal runtime validation is not exhaustive; the critic receives a flat fact list rather than explicit sub-question attribution.
+- Research runs are independent; there is no cross-run memory, formal quality evaluation, or comprehensive token/cost observability yet.
+- Duplicate task publication is possible. Recovery does not guarantee exactly-once delivery or exactly-once paid API calls. Actual worker termination has been verified separately from database recovery; unattended crash-to-recovery through Beat and Redis still needs deployment verification.
+- Per-user quotas are not a global spending cap. Public registration, proxy trust, repeated execution submission throttling, and deployment-wide abuse controls need further hardening.
+- Access tokens are short-lived; refresh tokens, password reset, email verification, and token revocation are not implemented.
+- The API and workers currently run as local processes; production HTTPS, deployment configuration, and production monitoring are not yet provided.
+
+### Roadmap
+
+| Milestone | Scope | Status |
+|---|---|---|
+| M1 | Reproducibility and credential hygiene | Complete |
+| M2 | Automated testing and CI | Complete |
+| M3 | FastAPI and PostgreSQL persistence | Complete |
+| M4 | Background workers, recovery, authentication, quotas | Implemented; final CI pending |
+| M5 | Next.js / TypeScript dashboard | Planned |
+| M6 | Containerization and deployment | Planned |
+| M7 | Quality, latency, cost, concurrency and recovery benchmarks | Planned |
+| M8 | Demo, portfolio and quantified engineering evidence | Planned |
+
+The next phase will provide a browser interface for submitting research, polling progress, and viewing reports. Formal benchmarking will compare research quality, latency, cost, and failure recovery using a reproducible workload before making performance or quality claims.
