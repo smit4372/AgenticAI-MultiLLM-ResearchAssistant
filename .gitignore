@@ -51,3 +51,7 @@ htmlcov/
 # Output files
 outputs/
 output/
+
+# Celery beat
+celerybeat-schedule*
+celerybeat.pid

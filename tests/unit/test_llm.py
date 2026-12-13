@@ -159,7 +159,11 @@ class TestGetClient:
 
         client = llm._get_client()
 
-        mock_openai.assert_called_once_with(api_key="dummy-test-key")
+        mock_openai.assert_called_once_with(
+            api_key="dummy-test-key",
+            timeout=30.0,
+            max_retries=2,
+        )
         assert client is mock_openai.return_value
 
     @patch("core.llm.OpenAI")

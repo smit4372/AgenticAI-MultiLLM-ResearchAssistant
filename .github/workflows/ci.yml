@@ -31,10 +31,25 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
+      redis:
+        image: redis:7.4-alpine
+
+        ports:
+          - 6379:6379
+
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+    
     env:
       DATABASE_URL: postgresql+psycopg://autoresearch:ci_test_password@127.0.0.1:5433/autoresearch_test
       TEST_DATABASE_URL: postgresql+psycopg://autoresearch:ci_test_password@127.0.0.1:5433/autoresearch_test
       RUN_POSTGRES_TESTS: "1"
+      REDIS_URL: redis://127.0.0.1:6379/0
+      JWT_SECRET_KEY: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+      JWT_ACCESS_TOKEN_MINUTES: "30"
 
     steps:
       - name: Checkout repository
@@ -55,13 +70,16 @@ jobs:
           python -m pip check
 
       - name: Run Ruff linting
-        run: ruff check agents core app main.py tests
+        run: ruff check agents core app main.py tests scripts
 
       - name: Check formatting
-        run: ruff format --check agents core app main.py tests
+        run: ruff format --check agents core app main.py tests scripts
 
       - name: Apply database migrations
         run: python -m alembic upgrade head
+      
+      - name: Verify Redis rate limiting
+        run: python -m scripts.verify_rate_limit
 
       - name: Run tests with coverage
         run: |
