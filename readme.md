@@ -11,7 +11,7 @@ AutoResearch decomposes a research question into smaller questions, retrieves ex
 ![Redis](https://img.shields.io/badge/Redis-7.4-DC382D)
 ![Celery](https://img.shields.io/badge/Celery-Workers-37814A)
 
-> **Status:** Backend implemented and locally verified; Milestone 4 CI and merge are pending. Frontend, deployment, and formal performance and research-quality benchmarking are upcoming. This is a local-development application, not a public production service.
+> **Status:** M1–M5 complete. M6 in progress: the full stack runs locally with Docker Compose and is smoke-tested in CI; public deployment is not yet done. Formal benchmarking (M7) is upcoming.
 
 ## Contents
 
@@ -205,6 +205,26 @@ flowchart TD
 The orchestrator controls the bounded retrieval loop (maximum two iterations). Internal message contracts use `TypedDict` plus custom runtime checks; API contracts use Pydantic. The JSON wrapper strips common Markdown fences and can request one fresh response after a parse failure. The Writer returns Markdown rather than JSON. These mechanisms improve structure and testability, but do not guarantee factual correctness or complete schema compliance.
 
 ## Quick start
+
+### Run everything with Docker Compose
+
+Requires Docker with Compose v2. Copy `.env.example` to `.env` and set
+`POSTGRES_PASSWORD`, `JWT_SECRET_KEY` and `OPENAI_API_KEY`.
+
+```bash
+docker compose up -d --build --wait
+```
+
+| Service | URL / role |
+|---|---|
+| Frontend | http://localhost:3001 |
+| API (Swagger) | http://127.0.0.1:8001/docs |
+| migrate | One-off `alembic upgrade head`; must exit 0 |
+| research-worker / maintenance-worker / beat | Celery processes from the same backend image |
+
+Stop your locally running Celery workers and Beat first: two sets of workers on
+the same Redis queue can execute jobs twice. Stop with `docker compose stop`;
+`docker compose down -v` **deletes the database volume**.
 
 ### Prerequisites
 
@@ -574,6 +594,7 @@ Package initializers and generated files are omitted for clarity. The `outputs/`
 - Per-user quotas are not a global spending cap. Public registration, proxy trust, repeated execution submission throttling, and deployment-wide abuse controls need further hardening.
 - Access tokens are short-lived; refresh tokens, password reset, email verification, and token revocation are not implemented.
 - The API and workers currently run as local processes; production HTTPS, deployment configuration, and production monitoring are not yet provided.
+- A job can complete with zero retrieved facts and isn't flagged yet (tracked for M7).
 
 ### Roadmap
 
@@ -582,9 +603,9 @@ Package initializers and generated files are omitted for clarity. The `outputs/`
 | M1 | Reproducibility and credential hygiene | Complete |
 | M2 | Automated testing and CI | Complete |
 | M3 | FastAPI and PostgreSQL persistence | Complete |
-| M4 | Background workers, recovery, authentication, quotas | Implemented; final CI pending |
-| M5 | Next.js / TypeScript dashboard | Planned |
-| M6 | Containerization and deployment | Planned |
+| M4 | Background workers, recovery, authentication, quotas | Complete |
+| M5 | Next.js / TypeScript dashboard | Complete |
+| M6 | Containerization and deployment | In progress — local Compose and CI smoke test done; deployment pending |
 | M7 | Quality, latency, cost, concurrency and recovery benchmarks | Planned |
 | M8 | Demo, portfolio and quantified engineering evidence | Planned |
 

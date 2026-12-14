@@ -1,3 +1,7 @@
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+  REDIS_URL: redis://redis:6379/0
+
 services:
   postgres:
     image: postgres:17
@@ -39,6 +43,108 @@ services:
       timeout: 3s
       retries: 10
 
+    restart: unless-stopped
+  
+  migrate:
+    build: .
+    image: autoresearch-backend:dev
+    command: ["alembic", "upgrade", "head"]
+    environment: *backend-env
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  
+  research-worker:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker",
+              "--loglevel=INFO", "--pool=prefork", "--concurrency=1",
+              "--queues=research", "--hostname=research@%h"]
+    environment:
+      <<: *backend-env
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    stop_grace_period: 330s
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app:celery_app inspect ping -d research@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+
+  api:
+    image: autoresearch-backend:dev
+    environment:
+      <<: *backend-env
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:?Set JWT_SECRET_KEY}
+      JWT_ACCESS_TOKEN_MINUTES: ${JWT_ACCESS_TOKEN_MINUTES:-30}
+    ports:
+      - "127.0.0.1:8001:8000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+  
+  maintenance-worker:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "worker",
+              "--loglevel=INFO", "--pool=solo", "--concurrency=1",
+              "--queues=maintenance", "--hostname=maintenance@%h"]
+    environment: *backend-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "celery -A app.workers.celery_app:celery_app inspect ping -d maintenance@$$HOSTNAME --timeout 5"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
+
+  beat:
+    image: autoresearch-backend:dev
+    command: ["celery", "-A", "app.workers.celery_app:celery_app", "beat",
+              "--loglevel=INFO", "--schedule=/tmp/celerybeat-schedule"]
+    environment:
+      REDIS_URL: redis://redis:6379/0
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+  
+  frontend:
+    build: ./frontend
+    image: autoresearch-frontend:dev
+    environment:
+      BACKEND_URL: http://api:8000
+      APP_ORIGIN: http://localhost:3001
+    ports:
+      - "127.0.0.1:3001:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     restart: unless-stopped
 
 volumes:
